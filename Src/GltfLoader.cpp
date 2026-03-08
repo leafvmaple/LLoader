@@ -5,6 +5,11 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include <cfloat>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 GltfLoader::GltfLoader()
@@ -17,7 +22,7 @@ GltfLoader::~GltfLoader()
 
 bool GltfLoader::LoadMeshFromFile(const char* szFileName, MESH_SOURCE* pSource, const GLTF_DESC* pDesc)
 {
-    std::cout << "Loading glTF file: " << szFileName << std::endl;
+    std::cout << "[GltfLoader] Loading mesh from: " << szFileName << std::endl;
     
     // Clear previous data
     m_Vertices.clear();
@@ -43,12 +48,241 @@ bool GltfLoader::LoadMeshFromFile(const char* szFileName, MESH_SOURCE* pSource, 
         success = loader.LoadASCIIFromFile(&model, &err, &warn, szFileName);
     }
     
-    // Extract mesh data
-    if (!ExtractMeshData(model, pSource, pDesc))
+    if (!warn.empty())
     {
+        std::cout << "[GltfLoader] Warning: " << warn << std::endl;
+    }
+    
+    if (!err.empty())
+    {
+        std::cerr << "[GltfLoader] Error: " << err << std::endl;
+    }
+    
+    if (!success)
+    {
+        std::cerr << "[GltfLoader] Failed to load glTF file: " << szFileName << std::endl;
         return false;
     }
     
+    std::cout << "[GltfLoader] Model loaded - Meshes: " << model.meshes.size() 
+              << ", Nodes: " << model.nodes.size()
+              << ", Skins: " << model.skins.size() << std::endl;
+    
+    // Extract mesh data
+    if (!ExtractMeshData(model, pSource, pDesc))
+    {
+        std::cerr << "[GltfLoader] Failed to extract mesh data" << std::endl;
+        return false;
+    }
+    
+    std::cout << "[GltfLoader] Extracted - Vertices: " << pSource->nVerticesCount 
+              << ", Indices: " << pSource->nIndexCount
+              << ", Bones: " << pSource->nBonesCount << std::endl;
+    
+    return true;
+}
+
+bool GltfLoader::LoadAnimationFromFile(const char* szFileName, ANIMATION_SOURCE* pSource, const GLTF_ANIMATION_DESC* pDesc)
+{
+    std::cout << "Loading glTF animation: " << szFileName << std::endl;
+    
+    // Load glTF model using tinygltf
+    tinygltf::Model model;
+    tinygltf::TinyGLTF loader;
+    std::string err;
+    std::string warn;
+    
+    bool success = false;
+    std::string filename(szFileName);
+    
+    if (filename.find(".glb") != std::string::npos)
+    {
+        success = loader.LoadBinaryFromFile(&model, &err, &warn, szFileName);
+    }
+    else
+    {
+        success = loader.LoadASCIIFromFile(&model, &err, &warn, szFileName);
+    }
+    
+    if (!success)
+    {
+        std::cout << "Failed to load glTF file: " << err << std::endl;
+        return false;
+    }
+    
+    // Extract animation data
+    int animIndex = pDesc ? pDesc->nAnimationIndex : 0;
+    return ExtractAnimationData(model, pSource, animIndex);
+}
+
+bool GltfLoader::ExtractAnimationData(const tinygltf::Model& model, ANIMATION_SOURCE* pSource, int animIndex)
+{
+    if (model.animations.empty())
+    {
+        std::cout << "No animations found in glTF file" << std::endl;
+        return false;
+    }
+    
+    if (animIndex < 0 || animIndex >= static_cast<int>(model.animations.size()))
+    {
+        animIndex = 0;
+    }
+    
+    const tinygltf::Animation& animation = model.animations[animIndex];
+    
+    // Build node name to index mapping
+    std::map<int, std::string> nodeNames;
+    for (size_t i = 0; i < model.nodes.size(); ++i)
+    {
+        nodeNames[static_cast<int>(i)] = model.nodes[i].name;
+    }
+    
+    // Determine frame count and timing from first sampler
+    int frameCount = 0;
+    float minTime = FLT_MAX;
+    float maxTime = 0.0f;
+    
+    for (const auto& sampler : animation.samplers)
+    {
+        std::vector<float> times;
+        if (ReadAccessor(model, sampler.input, times))
+        {
+            frameCount = (std::max)(frameCount, static_cast<int>(times.size()));
+            for (float t : times)
+            {
+                minTime = (std::min)(minTime, t);
+                maxTime = (std::max)(maxTime, t);
+            }
+        }
+    }
+    
+    if (frameCount == 0)
+    {
+        std::cout << "No animation frames found" << std::endl;
+        return false;
+    }
+    
+    // Calculate frame length in milliseconds
+    float duration = maxTime - minTime;
+    float frameLength = (frameCount > 1) ? (duration * 1000.0f / (frameCount - 1)) : 33.333f;
+    
+    // Collect unique bone (node) names that have animation channels
+    std::map<std::string, int> boneNameToIndex;
+    std::vector<std::string> boneNames;
+    
+    for (const auto& channel : animation.channels)
+    {
+        int nodeIdx = channel.target_node;
+        if (nodeIdx >= 0 && nodeIdx < static_cast<int>(model.nodes.size()))
+        {
+            std::string boneName = model.nodes[nodeIdx].name;
+            // Convert to lowercase
+            std::transform(boneName.begin(), boneName.end(), boneName.begin(), ::tolower);
+            
+            if (boneNameToIndex.find(boneName) == boneNameToIndex.end())
+            {
+                boneNameToIndex[boneName] = static_cast<int>(boneNames.size());
+                boneNames.push_back(boneName);
+            }
+        }
+    }
+    
+    int bonesCount = static_cast<int>(boneNames.size());
+    
+    // Initialize animation source
+    pSource->nAnimationType = ANIMATION_BONE_RTS;
+    pSource->nBonesCount = bonesCount;
+    pSource->nFrameCount = frameCount;
+    pSource->fFrameLength = frameLength;
+    pSource->nAnimationLength = static_cast<int>(duration * 1000.0f);
+    
+    // Allocate bone names
+    pSource->pBoneNames = new NAME_STRING[bonesCount];
+    for (int i = 0; i < bonesCount; ++i)
+    {
+        strncpy_s(pSource->pBoneNames[i], boneNames[i].c_str(), ANI_STRING_SIZE - 1);
+        pSource->pBoneNames[i][ANI_STRING_SIZE - 1] = '\0';
+    }
+    
+    // Allocate and initialize RTS data
+    pSource->pBoneRTS = new RTS*[bonesCount];
+    pSource->pFlag = new int[bonesCount];
+    
+    for (int i = 0; i < bonesCount; ++i)
+    {
+        pSource->pBoneRTS[i] = new RTS[frameCount];
+        pSource->pFlag[i] = BONE_FLAG_NONE;
+        
+        // Initialize with default values
+        for (int j = 0; j < frameCount; ++j)
+        {
+            pSource->pBoneRTS[i][j].Translation = XMFLOAT3(0.0f, 0.0f, 0.0f);
+            pSource->pBoneRTS[i][j].Scale = XMFLOAT3(1.0f, 1.0f, 1.0f);
+            pSource->pBoneRTS[i][j].Rotation = XMFLOAT4(0.0f, 0.0f, 0.0f, 1.0f);
+            pSource->pBoneRTS[i][j].SRotation = XMFLOAT4(0.0f, 0.0f, 0.0f, 1.0f);
+            pSource->pBoneRTS[i][j].Sign = 1.0f;
+        }
+    }
+    
+    // Process animation channels
+    for (const auto& channel : animation.channels)
+    {
+        int nodeIdx = channel.target_node;
+        if (nodeIdx < 0 || nodeIdx >= static_cast<int>(model.nodes.size()))
+            continue;
+        
+        std::string boneName = model.nodes[nodeIdx].name;
+        std::transform(boneName.begin(), boneName.end(), boneName.begin(), ::tolower);
+        
+        auto it = boneNameToIndex.find(boneName);
+        if (it == boneNameToIndex.end())
+            continue;
+        
+        int boneIdx = it->second;
+        
+        const tinygltf::AnimationSampler& sampler = animation.samplers[channel.sampler];
+        
+        // Read time stamps (may not be used if we're assuming uniform sampling)
+        std::vector<float> times;
+        ReadAccessor(model, sampler.input, times);
+        
+        if (channel.target_path == "translation")
+        {
+            std::vector<XMFLOAT3> translations;
+            if (ReadAccessor(model, sampler.output, translations))
+            {
+                for (size_t i = 0; i < translations.size() && i < static_cast<size_t>(frameCount); ++i)
+                {
+                    pSource->pBoneRTS[boneIdx][i].Translation = translations[i];
+                }
+            }
+        }
+        else if (channel.target_path == "rotation")
+        {
+            std::vector<XMFLOAT4> rotations;
+            if (ReadAccessor(model, sampler.output, rotations))
+            {
+                for (size_t i = 0; i < rotations.size() && i < static_cast<size_t>(frameCount); ++i)
+                {
+                    // glTF uses xyzw quaternion order, same as DirectX
+                    pSource->pBoneRTS[boneIdx][i].Rotation = rotations[i];
+                }
+            }
+        }
+        else if (channel.target_path == "scale")
+        {
+            std::vector<XMFLOAT3> scales;
+            if (ReadAccessor(model, sampler.output, scales))
+            {
+                for (size_t i = 0; i < scales.size() && i < static_cast<size_t>(frameCount); ++i)
+                {
+                    pSource->pBoneRTS[boneIdx][i].Scale = scales[i];
+                }
+            }
+        }
+    }
+    
+    std::cout << "Loaded animation with " << bonesCount << " bones, " << frameCount << " frames" << std::endl;
     return true;
 }
 
@@ -155,7 +389,7 @@ bool GltfLoader::ExtractVertexData(const tinygltf::Model& model, const tinygltf:
         for (int i = 0; i < VERTEX_MAX_BONE; ++i)
         {
             vertex.BoneWeights[i] = 0.0f;
-            vertex.BoneIndices[i] = 0;
+            vertex.BoneIndices[i] = 0xFF;
         }
         vertex.Emissive = 0xFFFFFFFF;
     }
@@ -275,10 +509,11 @@ bool GltfLoader::ExtractVertexData(const tinygltf::Model& model, const tinygltf:
                     vertices[i].BoneWeights[2] = weights[i].z;
                     vertices[i].BoneWeights[3] = weights[i].w;
                     
-                    vertices[i].BoneIndices[0] = jointData[i * 4 + 0];
-                    vertices[i].BoneIndices[1] = jointData[i * 4 + 1];
-                    vertices[i].BoneIndices[2] = jointData[i * 4 + 2];
-                    vertices[i].BoneIndices[3] = jointData[i * 4 + 3];
+                    // Only set bone index if weight > 0, otherwise keep 0xFF
+                    vertices[i].BoneIndices[0] = (weights[i].x > 0.0f) ? jointData[i * 4 + 0] : 0xFF;
+                    vertices[i].BoneIndices[1] = (weights[i].y > 0.0f) ? jointData[i * 4 + 1] : 0xFF;
+                    vertices[i].BoneIndices[2] = (weights[i].z > 0.0f) ? jointData[i * 4 + 2] : 0xFF;
+                    vertices[i].BoneIndices[3] = (weights[i].w > 0.0f) ? jointData[i * 4 + 3] : 0xFF;
                 }
             }
             else if (jointsAccessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT)
@@ -296,10 +531,11 @@ bool GltfLoader::ExtractVertexData(const tinygltf::Model& model, const tinygltf:
                     vertices[i].BoneWeights[2] = weights[i].z;
                     vertices[i].BoneWeights[3] = weights[i].w;
                     
-                    vertices[i].BoneIndices[0] = static_cast<uint8_t>(std::min(jointData[i * 4 + 0], (uint16_t)255));
-                    vertices[i].BoneIndices[1] = static_cast<uint8_t>(std::min(jointData[i * 4 + 1], (uint16_t)255));
-                    vertices[i].BoneIndices[2] = static_cast<uint8_t>(std::min(jointData[i * 4 + 2], (uint16_t)255));
-                    vertices[i].BoneIndices[3] = static_cast<uint8_t>(std::min(jointData[i * 4 + 3], (uint16_t)255));
+                    // Only set bone index if weight > 0, otherwise keep 0xFF
+                    vertices[i].BoneIndices[0] = (weights[i].x > 0.0f) ? static_cast<uint8_t>((std::min)(jointData[i * 4 + 0], (uint16_t)255)) : 0xFF;
+                    vertices[i].BoneIndices[1] = (weights[i].y > 0.0f) ? static_cast<uint8_t>((std::min)(jointData[i * 4 + 1], (uint16_t)255)) : 0xFF;
+                    vertices[i].BoneIndices[2] = (weights[i].z > 0.0f) ? static_cast<uint8_t>((std::min)(jointData[i * 4 + 2], (uint16_t)255)) : 0xFF;
+                    vertices[i].BoneIndices[3] = (weights[i].w > 0.0f) ? static_cast<uint8_t>((std::min)(jointData[i * 4 + 3], (uint16_t)255)) : 0xFF;
                 }
             }
         }
@@ -378,9 +614,14 @@ bool GltfLoader::ExtractSkinData(const tinygltf::Model& model, MESH_SOURCE* pSou
             const tinygltf::Node& node = model.nodes[nodeIndex];
             BONE_SOURCE& bone = m_Bones[i];
             
-            // Copy bone name
+            // Copy bone name and convert to lowercase
             strncpy_s(bone.szName, node.name.c_str(), sizeof(bone.szName) - 1);
             bone.szName[sizeof(bone.szName) - 1] = '\0';
+            // Convert to lowercase for consistent matching
+            for (int j = 0; bone.szName[j]; ++j)
+            {
+                bone.szName[j] = static_cast<char>(tolower(bone.szName[j]));
+            }
             
             // Set transformation matrix
             if (node.matrix.size() == 16)
@@ -423,26 +664,63 @@ bool GltfLoader::ExtractSkinData(const tinygltf::Model& model, MESH_SOURCE* pSou
                 XMStoreFloat4x4(&bone.mOffset2Parent, S * R * T);
             }
             
-            // Set up children
-            bone.nChildCount = static_cast<int>(node.children.size());
+            // Set up children - only include children that are in the joints list (i.e., actual bones)
+            std::vector<int> boneChildren;
+            for (int childIdx : node.children) {
+                // Check if this child is a joint (bone)
+                auto jointIt = std::find(skin.joints.begin(), skin.joints.end(), childIdx);
+                if (jointIt != skin.joints.end()) {
+                    boneChildren.push_back(childIdx);
+                }
+            }
+            
+            bone.nChildCount = static_cast<int>(boneChildren.size());
             if (bone.nChildCount > 0)
             {
                 bone.pChildNames = new NAME_STRING[bone.nChildCount];
                 for (int j = 0; j < bone.nChildCount; ++j)
                 {
-                    int childIndex = node.children[j];
+                    int childIndex = boneChildren[j];
                     if (childIndex >= 0 && childIndex < static_cast<int>(model.nodes.size()))
                     {
                         strncpy_s(bone.pChildNames[j], model.nodes[childIndex].name.c_str(), 
                                  sizeof(NAME_STRING) - 1);
                         bone.pChildNames[j][sizeof(NAME_STRING) - 1] = '\0';
+                        // Convert to lowercase for consistent matching with BoneMap
+                        for (int k = 0; bone.pChildNames[j][k]; ++k)
+                        {
+                            bone.pChildNames[j][k] = static_cast<char>(tolower(bone.pChildNames[j][k]));
+                        }
                     }
                 }
             }
             
-            // Initialize other fields
+            // Initialize mOffset to identity (will be overwritten by inverseBindMatrices)
             XMStoreFloat4x4(&bone.mOffset, XMMatrixIdentity());
-            XMStoreFloat4x4(&bone.mInvPxPose, XMMatrixIdentity());
+            
+            // Read invPxPose from extras if available
+            if (node.extras.Has("invPxPose") && node.extras.Get("invPxPose").IsArray())
+            {
+                const auto& invPxPoseArr = node.extras.Get("invPxPose");
+                if (invPxPoseArr.ArrayLen() == 16)
+                {
+                    float mat[16];
+                    for (int j = 0; j < 16; ++j)
+                    {
+                        mat[j] = static_cast<float>(invPxPoseArr.Get(j).GetNumberAsDouble());
+                    }
+                    memcpy(&bone.mInvPxPose, mat, sizeof(XMFLOAT4X4));
+                }
+                else
+                {
+                    XMStoreFloat4x4(&bone.mInvPxPose, XMMatrixIdentity());
+                }
+            }
+            else
+            {
+                XMStoreFloat4x4(&bone.mInvPxPose, XMMatrixIdentity());
+            }
+            
             bone.BoundingBox = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
         }
     }
@@ -572,7 +850,7 @@ void GltfLoader::ConvertToMeshSource(MESH_SOURCE* pSource, const GLTF_DESC* pDes
         bool hasSkinning = false;
         bool hasTangents = false;
         
-        size_t checkCount = std::min((size_t)10, m_Vertices.size());
+        size_t checkCount = (std::min)((size_t)10, m_Vertices.size());
         for (size_t i = 0; i < checkCount; ++i) {
             const VERTEX_SOURCE& vertex = m_Vertices[i];
             
@@ -688,6 +966,153 @@ bool LoadMeshFromGLTF(GLTF_DESC* pDesc, MESH_SOURCE* pSource)
     
     GltfLoader loader;
     return loader.LoadMeshFromFile(pDesc->szFileName, pSource, pDesc);
+}
+
+bool GltfLoader::LoadSkeletonFromFile(const char* szFileName, SKELETON_SOURCE* pSource, const GLTF_SKELETON_DESC* pDesc)
+{
+    std::cout << "Loading skeleton from glTF file: " << szFileName << std::endl;
+    
+    // Load glTF model
+    tinygltf::Model model;
+    tinygltf::TinyGLTF loader;
+    std::string err;
+    std::string warn;
+    
+    bool success = false;
+    std::string filename(szFileName);
+    std::transform(filename.begin(), filename.end(), filename.begin(), ::tolower);
+    
+    if (filename.size() >= 4 && filename.substr(filename.size() - 4) == ".glb") {
+        success = loader.LoadBinaryFromFile(&model, &err, &warn, szFileName);
+    } else {
+        success = loader.LoadASCIIFromFile(&model, &err, &warn, szFileName);
+    }
+    
+    if (!warn.empty()) {
+        std::cout << "GLTF Warning: " << warn << std::endl;
+    }
+    
+    if (!err.empty()) {
+        std::cerr << "GLTF Error: " << err << std::endl;
+    }
+    
+    if (!success) {
+        std::cerr << "Failed to load glTF file: " << szFileName << std::endl;
+        return false;
+    }
+    
+    // Find the skin to extract skeleton from
+    int skinIndex = pDesc ? pDesc->nSkinIndex : 0;
+    if (model.skins.empty()) {
+        std::cerr << "No skins found in glTF file" << std::endl;
+        return false;
+    }
+    
+    if (skinIndex < 0 || skinIndex >= (int)model.skins.size()) {
+        skinIndex = 0;
+    }
+    
+    const auto& skin = model.skins[skinIndex];
+    const auto& joints = skin.joints;
+    
+    if (joints.empty()) {
+        std::cerr << "No joints found in skin" << std::endl;
+        return false;
+    }
+    
+    // Build skeleton structure
+    pSource->nBoneCount = (unsigned int)joints.size();
+    pSource->pBones = new SKELETON_BONE_SOURCE[pSource->nBoneCount];
+    
+    // Create a map from node index to bone index
+    std::map<int, int> nodeToJointIndex;
+    for (size_t i = 0; i < joints.size(); i++) {
+        nodeToJointIndex[joints[i]] = (int)i;
+    }
+    
+    // Find root bones (joints whose parent is not in the joints list)
+    std::vector<int> rootBones;
+    
+    // Process each joint
+    for (size_t i = 0; i < joints.size(); i++) {
+        int nodeIndex = joints[i];
+        const auto& node = model.nodes[nodeIndex];
+        
+        auto& bone = pSource->pBones[i];
+        
+        // Copy bone name (convert to lowercase)
+        std::string boneName = node.name;
+        std::transform(boneName.begin(), boneName.end(), boneName.begin(), ::tolower);
+        strncpy(bone.szBoneName, boneName.c_str(), sizeof(bone.szBoneName) - 1);
+        bone.szBoneName[sizeof(bone.szBoneName) - 1] = '\0';
+        
+        // Find parent (iterate through joints to find which has this as child)
+        bone.nParentIndex = -1;
+        for (size_t j = 0; j < joints.size(); j++) {
+            if (i == j) continue;
+            const auto& potentialParent = model.nodes[joints[j]];
+            for (int childIdx : potentialParent.children) {
+                if (childIdx == nodeIndex) {
+                    bone.nParentIndex = (int)j;
+                    break;
+                }
+            }
+            if (bone.nParentIndex >= 0) break;
+        }
+        
+        if (bone.nParentIndex < 0) {
+            rootBones.push_back((int)i);
+        }
+        
+        // Build children list
+        std::vector<int> childJoints;
+        for (int childIdx : node.children) {
+            auto it = nodeToJointIndex.find(childIdx);
+            if (it != nodeToJointIndex.end()) {
+                childJoints.push_back(it->second);
+            }
+        }
+        
+        bone.nChildCount = (int)childJoints.size();
+        if (bone.nChildCount > 0) {
+            bone.pChildren = new int[bone.nChildCount];
+            for (int c = 0; c < bone.nChildCount; c++) {
+                bone.pChildren[c] = childJoints[c];
+            }
+        } else {
+            bone.pChildren = nullptr;
+        }
+    }
+    
+    // Set root bone indices
+    pSource->nRootBoneCount = (int)rootBones.size();
+    pSource->pRootBoneIndies = new int[pSource->nRootBoneCount];
+    for (int i = 0; i < pSource->nRootBoneCount; i++) {
+        pSource->pRootBoneIndies[i] = rootBones[i];
+    }
+    
+    std::cout << "Loaded skeleton with " << pSource->nBoneCount << " bones, " 
+              << pSource->nRootBoneCount << " root(s)" << std::endl;
+    
+    return true;
+}
+
+bool LoadAnimationFromGLTF(GLTF_ANIMATION_DESC* pDesc, ANIMATION_SOURCE* pSource)
+{
+    if (!pDesc || !pSource)
+        return false;
+    
+    GltfLoader loader;
+    return loader.LoadAnimationFromFile(pDesc->szFileName, pSource, pDesc);
+}
+
+bool LoadSkeletonFromGLTF(GLTF_SKELETON_DESC* pDesc, SKELETON_SOURCE* pSource)
+{
+    if (!pDesc || !pSource)
+        return false;
+    
+    GltfLoader loader;
+    return loader.LoadSkeletonFromFile(pDesc->szFileName, pSource, pDesc);
 }
 
 bool IsGLTFFile(const char* szFileName)

@@ -18,15 +18,20 @@ public:
     ~GltfLoader();
 
     bool LoadMeshFromFile(const char* szFileName, MESH_SOURCE* pSource, const GLTF_DESC* pDesc);
+    bool LoadAnimationFromFile(const char* szFileName, ANIMATION_SOURCE* pSource, const GLTF_ANIMATION_DESC* pDesc);
+    bool LoadSkeletonFromFile(const char* szFileName, SKELETON_SOURCE* pSource, const GLTF_SKELETON_DESC* pDesc);
 
 private:
-    // Data extraction
+    // Mesh data extraction
     bool ExtractMeshData(const tinygltf::Model& model, MESH_SOURCE* pSource, const GLTF_DESC* pDesc);
     bool ExtractVertexData(const tinygltf::Model& model, const tinygltf::Primitive& primitive, 
                           std::vector<VERTEX_SOURCE>& vertices);
     bool ExtractIndexData(const tinygltf::Model& model, const tinygltf::Primitive& primitive, 
                          std::vector<DWORD>& indices);
     bool ExtractSkinData(const tinygltf::Model& model, MESH_SOURCE* pSource);
+    
+    // Animation data extraction
+    bool ExtractAnimationData(const tinygltf::Model& model, ANIMATION_SOURCE* pSource, int animIndex);
     
     // Accessor helpers
     template<typename T>

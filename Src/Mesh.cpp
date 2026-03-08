@@ -286,9 +286,11 @@ void _LoadSocket(MESH_SOURCE* pSource, _MESH_FILE_DATA* pData, LBinaryReader* pR
     }
 }
 
-void LoadMesh(MESH_DESC* pDesc, MESH_SOURCE* pSource)
+int LoadMesh(MESH_DESC* pDesc, MESH_SOURCE* pSource)
 {
     _MESH_FILE_DATA MeshData = { 0 };
 
     _LoadMesh(pDesc->szName, pSource, &MeshData);
+
+    return true;
 }

@@ -1,15 +1,27 @@
 #include "Skeleton.h"
 
 #include <cstdio>
+#include <iostream>
 #include <unordered_map>
 
 bool LoadSkeleton(const SKELETON_DESC* pDesc, SKELETON_SOURCE* pSource) {
     char szLine[MAX_PATH];
     std::vector<std::vector<std::string>> childBoneNames;
     std::unordered_map<std::string, int> boneMap;
+    
     FILE* f = fopen(pDesc->szName, "r");
+    if (!f) {
+        std::cerr << "[Skeleton] ERROR: Cannot open file: " << pDesc->szName << std::endl;
+        return false;
+    }
 
-    assert(fscanf(f, "%d\n", &pSource->nBoneCount));
+    if (fscanf(f, "%d\n", &pSource->nBoneCount) != 1) {
+        std::cerr << "[Skeleton] ERROR: Failed to read bone count from: " << pDesc->szName << std::endl;
+        fclose(f);
+        return false;
+    }
+    
+    std::cout << "[Skeleton] Loading " << pSource->nBoneCount << " bones from: " << pDesc->szName << std::endl;
 
     pSource->pBones = new SKELETON_BONE_SOURCE[pSource->nBoneCount];
     childBoneNames.resize(pSource->nBoneCount);
@@ -40,12 +52,21 @@ bool LoadSkeleton(const SKELETON_DESC* pDesc, SKELETON_SOURCE* pSource) {
         }
     }
 
-    assert(fscanf(f, "%d\n", &pSource->nRootBoneCount));
-    pSource->pRootBoneIndies = new int[pSource->nRootBoneCount];
-    for (int i = 0; i < pSource->nRootBoneCount; i++) {
-        assert(fscanf(f, "%d\n", &pSource->pRootBoneIndies[i]));
+    if (fscanf(f, "%d\n", &pSource->nRootBoneCount) != 1) {
+        std::cerr << "[Skeleton] WARNING: Failed to read root bone count, defaulting to 1" << std::endl;
+        pSource->nRootBoneCount = 1;
+        pSource->pRootBoneIndies = new int[1];
+        pSource->pRootBoneIndies[0] = 0;
+    } else {
+        pSource->pRootBoneIndies = new int[pSource->nRootBoneCount];
+        for (int i = 0; i < pSource->nRootBoneCount; i++) {
+            if (fscanf(f, "%d\n", &pSource->pRootBoneIndies[i]) != 1) {
+                pSource->pRootBoneIndies[i] = 0;
+            }
+        }
     }
-
+    
+    fclose(f);
     return true;
 }
 

@@ -99,4 +99,4 @@ struct MESH_SOURCE
 
 #pragma pack(pop)
 
-L3DENGINE_API void LoadMesh(MESH_DESC* pDesc, MESH_SOURCE* pSource);
+L3DENGINE_API int LoadMesh(MESH_DESC* pDesc, MESH_SOURCE* pSource);
