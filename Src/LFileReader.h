@@ -2,9 +2,20 @@
 #include <wtypes.h>
 #include <atlconv.h>
 #include <cstdio>
+#include <string>
 
 #include "rapidjson/include/rapidjson/document.h"
 #include "simpleini/SimpleIni.h"
+
+inline std::wstring Utf8ToWide(const char* utf8Str)
+{
+    if (!utf8Str || !utf8Str[0]) return {};
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8Str, -1, nullptr, 0);
+    if (wlen <= 0) return {};
+    std::wstring wstr(wlen - 1, 0);
+    MultiByteToWideChar(CP_UTF8, 0, utf8Str, -1, wstr.data(), wlen);
+    return wstr;
+}
 
 enum class SEEK
 {
@@ -83,8 +94,7 @@ public:
     static HRESULT Read(LPCWSTR cszFileName, BYTE** ppBuffer, size_t* puLen);
     static HRESULT Read(const char* szFileName, BYTE** ppBuffer, size_t* puLen)
     {
-        USES_CONVERSION;
-        return Read(A2CW((LPCSTR)szFileName), ppBuffer, puLen);
+        return Read(Utf8ToWide(szFileName).c_str(), ppBuffer, puLen);
     }
 
     static HRESULT ReadJson(const wchar_t* szFileName, rapidjson::Document& JsonDocument);

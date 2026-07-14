@@ -98,8 +98,7 @@ Exit0:
 
 HRESULT LBinaryReader::Init(const char* szFileName)
 {
-	USES_CONVERSION;
-	return Init(A2CW((LPCSTR)szFileName));
+	return Init(Utf8ToWide(szFileName).c_str());
 }
 
 HRESULT LBinaryReader::Init(LPCWSTR cszFileName)
