@@ -49,6 +49,7 @@ struct MATERIAL_SOURCE
     unsigned int nAlphaRef2{};
     unsigned int nTwoSideFlag{};
     unsigned int nTexture{};
+    unsigned int nValueParam{};
 
     struct _Param
     {
@@ -57,11 +58,19 @@ struct MATERIAL_SOURCE
         char szValue[MAX_PATH]{};
     }* pTexture{};
 
+    struct _ValueParam
+    {
+        char szName[MAX_PATH]{};
+        float Values[4]{};
+        unsigned int nValueCount{};
+    }* pValueParam{};
+
     MATERIAL_DEFINE Define{};
 
     ~MATERIAL_SOURCE()
     {
 		delete[] pTexture;
+        delete[] pValueParam;
     }
 };
 

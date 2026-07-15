@@ -1,6 +1,7 @@
 #include "Material.h"
 #include "LFileReader.h"
 
+#include <algorithm>
 #include <unordered_map>
 
 void _LoadDefine(const char* szFileName, MATERIAL_DEFINE& Define)
@@ -39,6 +40,7 @@ void _LoadMaterial(const rapidjson::Value& JsonObject, MATERIAL_SOURCE& Subset)
     // Param
     const auto& ParamArray = JsonObject["Param"];
     Subset.pTexture = new MATERIAL_SOURCE::_Param[ParamArray.Size()];
+    Subset.pValueParam = new MATERIAL_SOURCE::_ValueParam[ParamArray.Size()];
 
     for (int i = 0; i < ParamArray.Size(); i++)
     {
@@ -55,6 +57,30 @@ void _LoadMaterial(const rapidjson::Value& JsonObject, MATERIAL_SOURCE& Subset)
             strcpy(Texture.szType, szType);
 
             Subset.nTexture++;
+        }
+        else if (ParamObject.HasMember("Value"))
+        {
+            const auto& JsonValue = ParamObject["Value"];
+            auto& ValueParam = Subset.pValueParam[Subset.nValueParam];
+
+            RapidJsonGet<MAX_PATH>(ValueParam.szName, ParamObject, "Name");
+            if (JsonValue.IsNumber())
+            {
+                ValueParam.Values[0] = JsonValue.GetFloat();
+                ValueParam.nValueCount = 1;
+            }
+            else if (JsonValue.IsArray())
+            {
+                ValueParam.nValueCount = (std::min)(static_cast<unsigned int>(JsonValue.Size()), 4u);
+                for (unsigned int j = 0; j < ValueParam.nValueCount; ++j)
+                {
+                    if (JsonValue[j].IsNumber())
+                        ValueParam.Values[j] = JsonValue[j].GetFloat();
+                }
+            }
+
+            if (ValueParam.nValueCount > 0)
+                Subset.nValueParam++;
         }
     }
 
